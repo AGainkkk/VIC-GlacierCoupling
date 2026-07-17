@@ -1,0 +1,32 @@
+# Local configuration and credentials
+.env
+.env.*
+!.env.example
+
+# External scientific data and generated model products
+data/
+**/data/
+**/fig/
+*.mat
+*.fig
+*.nc
+*.tif
+*.tiff
+*.shp
+*.shx
+*.dbf
+*.sbn
+*.sbx
+
+# Generated execution artifacts
+*.bat
+*.log
+*.tmp
+*.asv
+*.m~
+
+# Editor and operating-system metadata
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

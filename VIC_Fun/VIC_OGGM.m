@@ -1,0 +1,85 @@
+function VIC_OGGM(VDir)
+%VIC_OGGM Run VIC with the OGGM glacier-area scheme.
+%   VDIR must follow <DATA_ROOT>/<GCM_NAME>/VIC/<SCENARIO>. The current
+%   directory remains the VIC scratch workspace to preserve the archived
+%   workflow.
+
+    [data_root, gcm_name, scenario] = parse_vic_directory(VDir);
+    PATH = pwd;
+
+    pool = gcp('nocreate');
+    if ~isempty(pool)
+        nruns = pool.NumWorkers * 5;
+    else
+        nruns = 1;
+    end
+
+    % Copy the scenario template and corrected forcing into the workspace.
+    copyfile(fullfile(data_root, 'VIC_DIR', scenario), PATH, 'f');
+    copyfile(fullfile(VDir, 'Forcing'), fullfile(PATH, 'Forcing'));
+    par_divide(PATH, nruns);
+
+    fprintf('%s: Processing %s_VIC_%s\n', ...
+        char(datetime('now', 'Format', 'yyyy-MM-dd HH:mm:ss')), ...
+        gcm_name, scenario);
+
+    if nruns ~= 1
+        parfor ii = 1:nruns
+            run_vic_batch(PATH, ii);
+        end
+    else
+        run_vic_batch(PATH, 1);
+    end
+
+    backup_dir = fullfile(PATH, 'Result', 'Save');
+    if exist(backup_dir, 'dir')
+        rmdir(backup_dir, 's');
+    end
+
+    divide_runoff(PATH);
+
+    soil = readmatrix( ...
+        fullfile(PATH, 'soil_veg', 'soil.txt'), 'Range', 'A2');
+    DDF = soil(:, 55);
+    VIC_OGGM_AREA_F(PATH, DDF, gcm_name, scenario);
+
+    load(fullfile(PATH, 'R_ALL.mat'), 'R_ALL');
+    load(fullfile(PATH, 'R_VIC.mat'), 'R_VIC');
+    R = cell(length(R_ALL), 1);
+    for point_id = 1:length(R_ALL)
+        R_VIC{point_id} = round(R_VIC{point_id}, 4);
+        R_VIC{point_id}(R_VIC{point_id} == 0) = eps;
+        R_VIC{point_id} = R_VIC{point_id} ...
+            ./ sum(R_VIC{point_id}, 2) .* R_ALL{point_id}(:, 3);
+        R{point_id} = [ ...
+            R_VIC{point_id}(:, 2) + R_ALL{point_id}(:, 1), ...
+            R_VIC{point_id}(:, 1), R_ALL{point_id}(:, 2)];
+        assert(~any(isnan(R{point_id}), 'all'), ...
+            'VIC_OGGM:NaNRunoff', ...
+            'Merged runoff contains NaN values at grid %d.', point_id);
+    end
+    clearvars R_VIC R_ALL;
+    save(fullfile(PATH, 'R.mat'), 'R');
+
+    par_divide(PATH, 0);
+
+    % Copy the completed products back to the scenario directory.
+    copyfile(fullfile(PATH, 'Result'), fullfile(VDir, 'Result'));
+    copyfile(fullfile(PATH, 'R_ALL.mat'), VDir);
+    copyfile(fullfile(PATH, 'R_VIC.mat'), VDir);
+    copyfile(fullfile(PATH, 'R.mat'), VDir);
+
+    fprintf('%s: Completed %s_VIC_%s\n', ...
+        char(datetime('now', 'Format', 'yyyy-MM-dd HH:mm:ss')), ...
+        gcm_name, scenario);
+end
+
+function run_vic_batch(work_dir, run_id)
+%RUN_VIC_BATCH Execute one generated VIC batch file.
+    batch_file = fullfile(work_dir, 'bat', sprintf('VIC_p%d.bat', run_id));
+    [status, command_output] = system(sprintf('"%s"', batch_file));
+    if status ~= 0
+        error('VIC_OGGM:ExecutionFailed', ...
+            'VIC batch %d failed: %s', run_id, command_output);
+    end
+end
